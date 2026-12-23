@@ -73,24 +73,56 @@
   }
 
   const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-  // style: square | rounded | dots ; eyes: square | rounded | circle ; logo: data URL (shown on a white plate in the middle)
+  let uid = 0;
+  // a rectangle with its own radius on each corner [tl, tr, br, bl]
+  const rr4 = (x, y, w, h, [a, b, c, d]) => `M${x + a} ${y}H${x + w - b}${b ? `A${b} ${b} 0 0 1 ${x + w} ${y + b}` : ''}V${y + h - c}${c ? `A${c} ${c} 0 0 1 ${x + w - c} ${y + h}` : ''}H${x + d}${d ? `A${d} ${d} 0 0 1 ${x} ${y + h - d}` : ''}V${y + a}${a ? `A${a} ${a} 0 0 1 ${x + a} ${y}` : ''}Z`;
+  const circ = (cx, cy, r) => `M${cx - r} ${cy}a${r} ${r} 0 1 0 ${2 * r} 0a${r} ${r} 0 1 0 ${-2 * r} 0Z`;
+  // eye frame / eye ball shapes. `pos` 0,1,2 = top-left, top-right, bottom-left, so leaf shapes point outwards.
+  function eyeShape(kind, x, y, s, pos, hole) {
+    const R = s / 2;
+    if (kind === 'circle') return circ(x + R, y + R, R);
+    if (kind === 'diamond' && !hole) return `M${x + R} ${y}L${x + s} ${y + R}L${x + R} ${y + s}L${x} ${y + R}Z`;
+    let r = [0, 0, 0, 0];
+    if (kind === 'rounded') r = [1, 1, 1, 1].map(v => s * .28);
+    if (kind === 'leaf') { const big = s * .45; r = pos === 1 ? [0, big, 0, big] : [big, 0, big, 0]; }
+    if (kind === 'frame' || kind === 'square' || !kind) r = [0, 0, 0, 0];
+    return rr4(x, y, s, s, r);
+  }
+  // o: fg, fg2 (gradient end), gradient: 'none'|'linear'|'radial', angle, bg ('transparent' allowed), eyeFrame, eyeBall, eyeColor, ballColor,
+  //    style: square|rounded|dots|fluid|classy|diamond|bars, logo (data URL), margin, px. `eyes` is the old name for both eye settings.
   function svg(text, o = {}) {
-    const q = encode(text, { ecl: o.logo ? 'H' : (o.ecl || 'M') }), n = q.size, m = o.margin == null ? 4 : o.margin, W = n + m * 2;
-    const fg = o.fg || '#000000', bg = o.bg || '#ffffff', eye = o.eyeColor || fg, style = o.style || 'square', eyes = o.eyes || 'square';
+    const q = encode(text, { ecl: o.logo ? 'H' : (o.ecl || 'M') }), n = q.size, m = o.margin == null ? 4 : o.margin, W = n + m * 2, id = 'q' + (++uid) + Math.random().toString(36).slice(2, 6);
+    const fg = o.fg || '#000000', bg = o.bg || '#ffffff', style = o.style || 'square';
+    const eyeFrame = o.eyeFrame || o.eyes || 'square', eyeBall = o.eyeBall || (o.eyes === 'circle' ? 'circle' : o.eyes) || 'square';
+    const eyeC = o.eyeColor || fg, ballC = o.ballColor || eyeC;
     const logoBox = o.logo ? Math.max(5, Math.round(n * 0.18) | 1) : 0, l0 = (n - logoBox) / 2;
     const hidden = (x, y) => logoBox && x >= l0 - 0.5 && x < l0 + logoBox + 0.5 && y >= l0 - 0.5 && y < l0 + logoBox + 0.5;
-    let body = '';
+    const on = (x, y) => x >= 0 && y >= 0 && x < n && y < n && q.modules[y][x] && !q.isFinder(x, y) && !hidden(x, y);
+    let d = '';
     for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
-      if (!q.modules[y][x] || q.isFinder(x, y) || hidden(x, y)) continue; const X = x + m, Y = y + m;
-      if (style === 'dots') body += `<circle cx="${X + .5}" cy="${Y + .5}" r=".45"/>`;
-      else if (style === 'rounded') body += `<rect x="${X + .04}" y="${Y + .04}" width=".92" height=".92" rx=".3"/>`;
-      else body += `M${X} ${Y}h1v1h-1z`; }
-    const mods = style === 'square' ? `<path fill="${esc(fg)}" d="${body}" shape-rendering="crispEdges"/>` : `<g fill="${esc(fg)}">${body}</g>`;
-    const eyeAt = (x, y) => { const X = x + m, Y = y + m, r1 = eyes === 'circle' ? 3.5 : eyes === 'rounded' ? 2 : 0, r2 = eyes === 'circle' ? 1.5 : eyes === 'rounded' ? .9 : 0;
-      return `<path fill="${esc(eye)}" fill-rule="evenodd" d="${rr(X, Y, 7, r1)}${rr(X + 1, Y + 1, 5, Math.max(0, r1 - 1))}"/><path fill="${esc(eye)}" d="${rr(X + 2, Y + 2, 3, r2)}"/>`; };
-    const rr = (x, y, s, r) => r ? `M${x + r} ${y}h${s - 2 * r}a${r} ${r} 0 0 1 ${r} ${r}v${s - 2 * r}a${r} ${r} 0 0 1 -${r} ${r}h-${s - 2 * r}a${r} ${r} 0 0 1 -${r} -${r}v-${s - 2 * r}a${r} ${r} 0 0 1 ${r} -${r}z` : `M${x} ${y}h${s}v${s}h-${s}z`;
+      if (!on(x, y)) continue; const X = x + m, Y = y + m;
+      const u = on(x, y - 1), dn = on(x, y + 1), l = on(x - 1, y), r = on(x + 1, y);
+      if (style === 'dots') d += circ(X + .5, Y + .5, .45);
+      else if (style === 'rounded') d += rr4(X + .05, Y + .05, .9, .9, [.28, .28, .28, .28]);
+      else if (style === 'fluid') { const k = .5; d += rr4(X, Y, 1, 1, [!u && !l ? k : 0, !u && !r ? k : 0, !dn && !r ? k : 0, !dn && !l ? k : 0]); }
+      else if (style === 'classy') d += rr4(X, Y, 1, 1, [!u && !l ? .5 : 0, 0, !dn && !r ? .5 : 0, 0]);
+      else if (style === 'diamond') d += `M${X + .5} ${Y - .02}L${X + 1.02} ${Y + .5}L${X + .5} ${Y + 1.02}L${X - .02} ${Y + .5}Z`;
+      else if (style === 'bars') d += rr4(X + .1, Y, .8, 1, [!u ? .4 : 0, !u ? .4 : 0, !dn ? .4 : 0, !dn ? .4 : 0]);
+      else d += `M${X} ${Y}h1v1h-1z`;
+    }
+    let defs = '', paint = esc(fg);
+    if (o.gradient === 'linear' || o.gradient === 'radial') {
+      const a = (+o.angle || 0) * Math.PI / 180, c2 = esc(o.fg2 || fg);
+      defs = o.gradient === 'radial' ? `<radialGradient id="${id}g" gradientUnits="userSpaceOnUse" cx="${W / 2}" cy="${W / 2}" r="${W * .6}"><stop offset="0" stop-color="${esc(fg)}"/><stop offset="1" stop-color="${c2}"/></radialGradient>`
+        : `<linearGradient id="${id}g" gradientUnits="userSpaceOnUse" x1="${W / 2 - Math.cos(a) * W / 2}" y1="${W / 2 - Math.sin(a) * W / 2}" x2="${W / 2 + Math.cos(a) * W / 2}" y2="${W / 2 + Math.sin(a) * W / 2}"><stop offset="0" stop-color="${esc(fg)}"/><stop offset="1" stop-color="${c2}"/></linearGradient>`;
+      paint = `url(#${id}g)`;
+    }
+    const sameEye = !o.eyeColor && !o.ballColor && defs;
+    const eyes = [[0, 0], [n - 7, 0], [0, n - 7]].map(([x, y], pos) => { const X = x + m, Y = y + m;
+      const frame = eyeFrame === 'circle' ? circ(X + 3.5, Y + 3.5, 3.5) + circ(X + 3.5, Y + 3.5, 2.5) : eyeShape(eyeFrame, X, Y, 7, pos) + eyeShape(eyeFrame === 'leaf' ? 'leaf' : eyeFrame === 'rounded' ? 'rounded' : 'square', X + 1, Y + 1, 5, pos, true).replace(/A(\S+) \S+ 0 0 1/g, (s0, rad) => `A${Math.max(0, rad * .6)} ${Math.max(0, rad * .6)} 0 0 1`);
+      return `<path fill="${sameEye ? paint : esc(eyeC)}" fill-rule="evenodd" d="${frame}"/><path fill="${sameEye ? paint : esc(ballC)}" d="${eyeShape(eyeBall, X + 2, Y + 2, 3, pos)}"/>`; }).join('');
     const logo = logoBox ? `<rect x="${l0 + m - .3}" y="${l0 + m - .3}" width="${logoBox + .6}" height="${logoBox + .6}" rx="1" fill="#fff"/><image href="${esc(o.logo)}" x="${l0 + m + .7}" y="${l0 + m + .7}" width="${logoBox - 1.4}" height="${logoBox - 1.4}" preserveAspectRatio="xMidYMid meet"/>` : '';
-    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${W}"${o.px ? ` width="${o.px}" height="${o.px}"` : ''}><rect width="${W}" height="${W}" fill="${esc(bg)}"/>${mods}${eyeAt(0, 0)}${eyeAt(n - 7, 0)}${eyeAt(0, n - 7)}${logo}</svg>`;
+    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${W}"${o.px ? ` width="${o.px}" height="${o.px}"` : ''}>${defs ? `<defs>${defs}</defs>` : ''}${bg === 'transparent' ? '' : `<rect width="${W}" height="${W}" fill="${esc(bg)}"/>`}<path fill="${paint}" d="${d}"${style === 'square' ? ' shape-rendering="crispEdges"' : ''}/>${eyes}${logo}</svg>`;
   }
   const api = { encode, svg };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.QR = api;
