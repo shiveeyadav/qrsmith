@@ -1,0 +1,55 @@
+// API test: accounts, codes, dynamic redirect + scan logging, limits, files, forgot password with a fake Resend.
+const { spawn } = require('child_process'), http = require('http'), fs = require('fs');
+const PORT = 4710, B = 'http://127.0.0.1:' + PORT; let pass = 0, fail = 0;
+const ok = (c, m) => { c ? pass++ : fail++; console.log((c ? 'PASS ' : 'FAIL ') + m); };
+const mails = []; const fake = http.createServer((q, r) => { let b = ''; q.on('data', c => b += c); q.on('end', () => { mails.push(JSON.parse(b)); r.end('{"id":"x"}'); }); }).listen(4996);
+fs.rmSync('/tmp/qrs-data', { recursive: true, force: true });
+const srv = spawn('node', ['server.js'], { env: { ...process.env, PORT, DATA_DIR: '/tmp/qrs-data', RESEND_API_KEY: 'test', RESEND_API: 'http://127.0.0.1:4996/', PUBLIC_URL: B }, stdio: 'inherit' });
+const j = async (p, o = {}, t) => { const r = await fetch(B + p, { method: o.method || (o.body ? 'POST' : 'GET'), redirect: 'manual', headers: { 'Content-Type': 'application/json', 'User-Agent': o.ua || 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) Safari/604.1', ...(o.h || {}), ...(t ? { Authorization: 'Bearer ' + t } : {}) }, body: o.body ? JSON.stringify(o.body) : undefined }); let d = null; try { d = await r.clone().json(); } catch (_) {} return { s: r.status, d, r }; };
+(async () => { await new Promise(r => setTimeout(r, 600));
+  let r = await j('/api/register', { body: { email: 'a@x.com', password: 'short' } }); ok(r.s === 400, 'short password refused');
+  r = await j('/api/register', { body: { email: 'a@x.com', password: 'password1', name: 'A' } }); ok(r.s === 200 && r.d.token, 'register'); const T = r.d.token;
+  r = await j('/api/register', { body: { email: 'A@x.com', password: 'password1' } }); ok(r.s === 409, 'duplicate e-mail refused');
+  r = await j('/api/codes', { body: { type: 'url', dynamic: true, content: { url: 'example.com/menu' } } }, T); ok(r.s === 200 && r.d.code.short.startsWith(B + '/q/'), 'dynamic url code'); const c1 = r.d.code;
+  ok(c1.content.url === 'https://example.com/menu', 'https added');
+  r = await j('/api/codes', { body: { type: 'url', content: { url: 'not a url' } } }, T); ok(r.s === 400, 'bad url refused');
+  r = await j('/q/' + c1.slug); ok(r.s === 302 && r.r.headers.get('location') === 'https://example.com/menu', 'scan redirects');
+  await j('/q/' + c1.slug, { h: { 'cf-ipcountry': 'GB' }, ua: 'Mozilla/5.0 (Linux; Android 14) Chrome/120 Mobile' });
+  await j('/q/' + c1.slug, { ua: 'facebookexternalhit/1.1' });
+  r = await j(`/api/codes/${c1.id}/stats`, {}, T); ok(r.d.stats.total === 2, 'bot not counted, 2 scans'); ok(r.d.stats.os.some(x => x[0] === 'Android') && r.d.stats.country.some(x => x[0] === 'GB'), 'os + country recorded');
+  r = await j('/api/codes/' + c1.id, { method: 'PUT', body: { content: { url: 'https://example.org/new' } } }, T); ok(r.s === 200, 'edit destination');
+  r = await j('/q/' + c1.slug); ok(r.r.headers.get('location') === 'https://example.org/new', 'redirect follows edit');
+  r = await j('/api/codes', { body: { type: 'whatsapp', dynamic: true, content: { phone: '+44 7700 900123', message: 'Hi there' } } }, T); ok(r.s === 200, 'second dynamic (whatsapp)'); const c2 = r.d.code;
+  r = await j('/q/' + c2.slug); ok(r.r.headers.get('location') === 'https://wa.me/447700900123?text=Hi%20there', 'whatsapp redirect');
+  r = await j('/api/codes', { body: { type: 'url', dynamic: true, content: { url: 'x.com' } } }, T); ok(r.s === 402 && r.d.needPro, 'free limit of 2 dynamic');
+  r = await j('/api/codes', { body: { type: 'url', dynamic: false, content: { url: 'x.com' } } }, T); ok(r.s === 200 && !r.d.code.short, 'static still unlimited');
+  r = await j('/api/codes', { body: { type: 'wifi', dynamic: true, content: { ssid: 'Cafe', password: 'pw' } } }, T); ok(r.s === 200 && !r.d.code.dynamic, 'wifi forced static');
+  r = await j('/api/bulk', { body: { lines: 'a.com' } }, T); ok(r.s === 402, 'bulk needs pro');
+  r = await j(`/api/codes/${c1.id}/scans.csv`, {}, T); ok(r.s === 402, 'csv needs pro');
+  r = await j(`/api/codes/${c1.id}/pause`, { body: { paused: true } }, T); r = await j('/q/' + c1.slug); ok(r.s === 200 && (await r.r.text()).includes('paused'), 'paused page');
+  // vcard page
+  const R2 = await j('/api/register', { body: { email: 'b@x.com', password: 'password2' } }), T2 = R2.d.token;
+  r = await j('/api/codes', { body: { type: 'vcard', dynamic: true, content: { first: 'Ana', last: 'Lee', mobile: '+44 7700 900000', email: 'ana@x.com' } } }, T2); const cv = r.d.code;
+  r = await j('/q/' + cv.slug); const html = await r.r.text(); ok(html.includes('Ana Lee') && html.includes('Save contact'), 'vcard page');
+  r = await j('/q/' + cv.slug + '?vcf'); ok((await r.r.text()).includes('BEGIN:VCARD'), 'vcf download');
+  // file / menu
+  const pdf = 'data:application/pdf;base64,' + Buffer.from('%PDF-1.4\n%%EOF').toString('base64');
+  r = await j('/api/upload', { body: { name: 'menu.pdf', data: pdf } }, T2); ok(r.s === 200, 'upload pdf'); const fk = r.d.file;
+  r = await j('/api/upload', { body: { name: 'evil.pdf', data: 'data:application/pdf;base64,' + Buffer.from('<html>').toString('base64') } }, T2); ok(r.s === 400, 'fake pdf refused');
+  r = await j('/api/codes', { body: { type: 'file', dynamic: true, content: { file: fk, title: 'Lunch' } } }, T); ok(r.s !== 200, 'other user cannot use my file');
+  r = await j('/api/codes', { body: { type: 'file', dynamic: true, content: { file: fk, title: 'Lunch' } } }, T2); ok(r.s === 200, 'menu code'); const cf = r.d.code;
+  r = await j('/q/' + cf.slug); ok((await r.r.text()).includes('Lunch'), 'menu page'); r = await j('/files/' + fk + '/menu.pdf'); ok(r.s === 200 && r.r.headers.get('content-type') === 'application/pdf', 'file served');
+  r = await j('/api/codes/' + c1.id, {}, T2); r = await j('/api/codes/' + c1.id + '/stats', {}, T2); ok(r.s === 404, 'cannot read other user stats');
+  // forgot / reset
+  r = await j('/api/forgot', { body: { email: 'a@x.com' } }); ok(r.s === 200, 'forgot ok'); await new Promise(r => setTimeout(r, 300));
+  const m = mails.find(x => x.to[0] === 'a@x.com'); ok(!!m, 'reset mail sent'); const t = m.html.match(/reset\?t=([\w-]+)/)[1];
+  r = await j('/api/forgot', { body: { email: 'nobody@x.com' } }); ok(r.s === 200, 'unknown e-mail same answer');
+  r = await j('/api/reset', { body: { t, password: 'newpass12' } }); ok(r.s === 200 && r.d.token, 'reset');
+  r = await j('/api/me', {}, T); ok(r.s === 401, 'old session logged out');
+  r = await j('/api/reset', { body: { t, password: 'again1234' } }); ok(r.s === 400, 'link works once');
+  r = await j('/api/login', { body: { email: 'a@x.com', password: 'newpass12' } }); ok(r.s === 200, 'login with new password');
+  r = await j('/api/codes/' + cf.id, { method: 'DELETE' }, T2); ok(r.s === 200 && !fs.existsSync('/tmp/qrs-data/files/' + fk), 'delete removes file');
+  r = await j('/q/' + cf.slug); ok(r.s === 404, 'deleted code 404');
+  r = await j('/robots.txt'); ok((await r.r.text()).includes('Disallow: /q/'), 'robots');
+  console.log(`\n${pass} passed, ${fail} failed`); srv.kill(); fake.close(); process.exit(fail ? 1 : 0);
+})();
