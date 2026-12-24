@@ -73,7 +73,7 @@ input[type=checkbox] { width: 18px; height: 18px; accent-color: var(--blue); }
 .mkq svg { display: block; width: 100%; height: auto; }
 .mk-tent { width: 190px; left: 4%; top: 18px; transform: rotate(-6deg); background: #fff7e6; }
 .mk-tent .mkq { width: 150px; }
-.mk-card { width: 230px; right: 0; top: 0; flex-direction: row; gap: 12px; transform: rotate(4deg); align-items: center; text-align: left; }
+.mk-card { width: 250px; right: 0; top: 0; flex-direction: row; gap: 12px; transform: rotate(4deg); align-items: center; text-align: left; }
 .mk-card .mkq { width: 86px; }
 .mk-card b, .mk-card small { display: block; }
 .mk-poster { width: 170px; right: 12%; bottom: 0; transform: rotate(-2deg); background: var(--yel); }
