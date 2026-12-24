@@ -181,7 +181,7 @@ async function download(kind) {
 }
 const saveBlob = (b, name) => { const a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 2000); toast('Downloaded ' + name); };
 function readOpts() { if (!$('#advWrap') || $('#advWrap').hidden) return undefined; const v = k => ($('#o_' + k) || {}).value || '';
-  const o = { expires: v('expires'), expiredUrl: v('expiredUrl'), maxScans: v('maxScans'), utm: { source: v('utm_source'), medium: v('utm_medium'), campaign: v('utm_campaign') }, ios: S.type === 'url' ? v('ios') : '', android: S.type === 'url' ? v('android') : '' };
+  const o = { expires: v('expires'), expiredUrl: v('expiredUrl'), maxScans: v('maxScans'), utm: { source: v('utm_source'), medium: v('utm_medium'), campaign: v('utm_campaign') }, ios: S.type === 'url' ? v('ios') : '', android: S.type === 'url' ? v('android') : '', ga: v('ga'), pixel: v('pixel') };
   if (v('password')) o.password = v('password'); else if ($('#o_pwoff') && $('#o_pwoff').checked) o.keepPassword = false; return o; }
 async function save() {
   if (!me) { sessionStorage.setItem('qs_draft', JSON.stringify({ type: S.type, content: read(), design: S.design, file: S.file, fileName: S.fileName })); toast('Create a free account to keep dynamic codes'); return go('/signup?next=/app/new'); }
@@ -219,6 +219,7 @@ function generator(opts = {}) {
         <div class="two"><div class="fld"><label class="lab" for="o_expires">Stop working after</label><input id="o_expires" type="date" value="${eo.expires ? new Date(eo.expires).toISOString().slice(0, 10) : ''}"></div><div class="fld"><label class="lab" for="o_expiredUrl">Then send people to</label><input id="o_expiredUrl" placeholder="optional link" value="${esc(eo.expiredUrl || '')}"></div></div>
         <div class="urlonly"><label class="lab">Different link for phones</label><div class="two"><input id="o_ios" placeholder="iPhone link" aria-label="iPhone link" value="${esc(eo.ios || '')}"><input id="o_android" placeholder="Android link" aria-label="Android link" value="${esc(eo.android || '')}"></div>
         <label class="lab">Campaign tags (UTM) added to the link</label><div class="three"><input id="o_utm_source" placeholder="source: poster" aria-label="UTM source" value="${esc(eo.utm.source || '')}"><input id="o_utm_medium" placeholder="medium: qr" aria-label="UTM medium" value="${esc(eo.utm.medium || '')}"><input id="o_utm_campaign" placeholder="campaign: summer" aria-label="UTM campaign" value="${esc(eo.utm.campaign || '')}"></div></div>
+        <label class="lab">Tracking pixels</label><div class="two"><input id="o_ga" placeholder="Google Analytics: G-XXXXXXX" aria-label="Google Analytics measurement ID" value="${esc(eo.ga || '')}"><input id="o_pixel" placeholder="Meta Pixel ID" aria-label="Meta Pixel ID" inputmode="numeric" value="${esc(eo.pixel || '')}"></div><p class="hint s">Every scan is sent to your Google Analytics (event "qr_scan") and Meta Pixel (event "QRScan"), so you can build audiences and measure campaigns.</p>
         ${P ? '' : `<p class="note">These options are part of Pro. <a href="/app/plan" data-nav>See Pro</a></p>`}</details>
       ${ed ? '' : `<h2 class="step"><span>3</span>Make it yours</h2>`}
       <div class="dtabs" role="tablist">${[['tpl', 'Templates'], ['shape', 'Shape'], ['color', 'Colour'], ['logo', 'Logo'], ['frame', 'Frame']].map(([k, t], i) => `<button type="button" role="tab" data-dt="${k}" aria-selected="${i === 0}">${t}</button>`).join('')}</div>
@@ -415,8 +416,9 @@ async function planPage() {
   if (sid) { try { me = await api('billing/confirm', { body: { session: sid } }); toast('Welcome to Pro!'); history.replaceState(null, '', '/app/plan'); } catch (e) { toast(e.message); } }
   me = await api('me'); nav();
   $('#view').innerHTML = `<section class="wrap app"><h1>Plan and account</h1><div class="card">${me.plan === 'pro' ? `<p>You are on <b>Pro</b> until ${new Date(me.planUntil).toLocaleDateString()}${me.cancelled ? ' (cancelled: it will not renew)' : ', renewing every month'}.</p>${me.cancelled ? '' : '<button class="btn ghost small" id="cancel">Cancel Pro</button>'}<p class="hint">If you cancel, your codes keep working.</p>` : `<p>You are on the <b>Free</b> plan: ${me.dynamicUsed} of ${me.dynamicLimit} dynamic codes used.</p>`}</div>${me.plan === 'pro' ? '' : pricingHTML()}
+    <h2 class="sub">Your own short-link domain</h2><div class="card" id="domcard"><p class="hint">Loading…</p></div>
     <h2 class="sub">Account</h2><div class="card"><p>${esc(me.email)}</p><div class="row"><a class="btn ghost small" href="/forgot" data-nav>Change password</a><button class="btn ghost small danger" id="delAcct">Delete my account</button></div></div></section>`;
-  bindPricing(); if ($('#cancel')) $('#cancel').onclick = () => { modal(`<h3>Cancel Pro?</h3><p>Pro stays on until the end of this month, then you move to Free. Your codes keep working.</p><div class="row"><button class="btn danger" id="cgo">Cancel Pro</button><button class="btn ghost" onclick="closeModal()">Keep Pro</button></div>`); $('#cgo').onclick = async () => { try { me = await api('billing/cancel', { body: {} }); closeModal(); toast('Pro will end ' + new Date(me.planUntil).toLocaleDateString()); planPage(); } catch (e) { toast(e.message); } }; };
+  domainCard(); bindPricing(); if ($('#cancel')) $('#cancel').onclick = () => { modal(`<h3>Cancel Pro?</h3><p>Pro stays on until the end of this month, then you move to Free. Your codes keep working.</p><div class="row"><button class="btn danger" id="cgo">Cancel Pro</button><button class="btn ghost" onclick="closeModal()">Keep Pro</button></div>`); $('#cgo').onclick = async () => { try { me = await api('billing/cancel', { body: {} }); closeModal(); toast('Pro will end ' + new Date(me.planUntil).toLocaleDateString()); planPage(); } catch (e) { toast(e.message); } }; };
   $('#delAcct').onclick = () => { modal(`<h3>Delete your account?</h3><p>All your codes stop working and their stats are deleted. This cannot be undone.</p><input type="password" id="dpw" placeholder="Your password" aria-label="Your password"><p class="err" id="derr"></p><div class="row"><button class="btn danger" id="dgo">Delete everything</button><button class="btn ghost" onclick="closeModal()">Keep my account</button></div>`);
     $('#dgo').onclick = async () => { try { await api('account/delete', { body: { password: $('#dpw').value } }); token = ''; localStorage.removeItem('qs_token'); me = null; closeModal(); nav(); go('/'); } catch (e) { $('#derr').textContent = e.message; } }; };
 }
@@ -438,3 +440,18 @@ async function route() {
   home(LANDING['/']);
 }
 (async () => { try { INFO = await (await fetch('/api/info')).json(); } catch (_) {} if (token) { try { me = await api('me'); } catch (_) {} } nav(); route(); })();
+
+
+// ---------- own short-link domain (Pro) ----------
+async function domainCard() {
+  const box = $('#domcard'); if (!box) return; let D; try { D = await api('me/domain'); } catch (e) { box.innerHTML = '<p class="hint">Could not load.</p>'; return; }
+  if (!D.available) { box.innerHTML = '<p class="hint">Coming soon: short links on your own domain, like <b>qr.yourshop.com/abc12</b>.</p>'; return; }
+  const d = D.domain, pro = me.plan === 'pro';
+  box.innerHTML = !d ? `<p>Put your dynamic codes on your own address, like <b>qr.yourshop.com/abc12</b>. Codes you make after this point to it.</p><div class="row"><input id="dom" placeholder="qr.yourshop.com" autocomplete="off" aria-label="Domain" ${pro ? '' : 'disabled'}><button class="btn small" id="dadd" ${pro ? '' : 'disabled'}>Add</button></div>${pro ? '' : '<p class="note">Part of Pro.</p>'}`
+    : d.status === 'active' ? `<p>✓ <b>${esc(d.name)}</b> is live with HTTPS. New dynamic codes use it, and old ones keep working on both addresses.</p><button class="btn ghost small" id="ddel">Remove domain</button>`
+    : `<p>Add these DNS records where you manage <b>${esc(d.name)}</b>, then press Check.</p><div class="tblw"><table class="tbl"><tr><th>Type</th><th>Name</th><th>Value</th></tr>${d.records.map(r => `<tr><td>${esc(r.type)}</td><td><code>${esc(r.name)}</code></td><td><code>${esc(r.value)}</code></td></tr>`).join('')}</table></div>
+      <p class="hint s">On Cloudflare use "DNS only" (grey cloud). Changes can take a few minutes.</p>${d.error ? `<p class="err">${esc(d.error)}</p>` : ''}<div class="row"><button class="btn small" id="dchk">Check now</button><button class="btn ghost small" id="ddel">Remove</button></div>`;
+  $('#dadd') && ($('#dadd').onclick = async () => { try { await api('me/domain', { body: { domain: $('#dom').value } }); domainCard(); } catch (e) { toast(e.message); } });
+  $('#dchk') && ($('#dchk').onclick = async () => { $('#dchk').disabled = true; $('#dchk').textContent = 'Checking…'; try { const j = await api('me/domain/verify', { body: {} }); if (j.domain.status === 'active') toast('Your domain is live!'); } catch (e) { toast(e.message); } domainCard(); });
+  $('#ddel') && ($('#ddel').onclick = async () => { if (!confirm('Remove this domain? Short links on it stop working (the qrsmith.shipvolta.com links keep working).')) return; await api('me/domain', { method: 'DELETE' }); domainCard(); });
+}

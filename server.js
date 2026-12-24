@@ -120,11 +120,13 @@ function cleanOpts(b = {}, old = {}) { const o = {};
   const ex = Date.parse(/^\d{4}-\d{2}-\d{2}$/.test(b.expires || '') ? b.expires + 'T23:59:59Z' : (b.expires || '')); if (ex) o.expires = ex; const eu = fixUrl(b.expiredUrl); if (eu && HTTP.test(eu)) o.expiredUrl = eu;
   const mx = Math.floor(+b.maxScans || 0); if (mx > 0) o.maxScans = Math.min(mx, 1e9);
   const utm = {}; for (const k of ['source', 'medium', 'campaign']) { const v = clean(b.utm && b.utm[k], 60).replace(/[^\w.\-+ ]/g, ''); if (v) utm[k] = v; } if (Object.keys(utm).length) o.utm = utm;
+  const ga = clean(b.ga, 20).toUpperCase(); if (ga) { if (!/^G-[A-Z0-9]{4,15}$/.test(ga)) throw new Error('Google Analytics ID looks like G-XXXXXXX.'); o.ga = ga; }
+  const px = clean(b.pixel, 24).replace(/\s/g, ''); if (px) { if (!/^\d{8,20}$/.test(px)) throw new Error('Meta Pixel ID is a number, like 123456789012345.'); o.pixel = px; }
   for (const k of ['ios', 'android']) { const v = fixUrl(b[k]); if (v) { if (!HTTP.test(v)) throw new Error('Phone links must be web addresses.'); o[k] = v; } }
   return o; }
-const optsOut = o => ({ password: !!(o && o.pw), expires: (o && o.expires) || null, expiredUrl: (o && o.expiredUrl) || '', maxScans: (o && o.maxScans) || 0, utm: (o && o.utm) || {}, ios: (o && o.ios) || '', android: (o && o.android) || '' });
-const usesPro = o => !!(o.pw || o.expires || o.maxScans || o.utm || o.ios || o.android);
-const pubCode = (code, req) => ({ opts: optsOut(code.opts), folder: code.folder || '', id: code.id, name: code.name, type: code.type, content: code.content, dynamic: !!code.dynamic, slug: code.slug, short: code.dynamic ? base(req) + '/q/' + code.slug : '', design: code.design || {}, paused: !!code.paused, scans: code.scans || 0, created: code.created, updated: code.updated });
+const optsOut = o => ({ password: !!(o && o.pw), expires: (o && o.expires) || null, expiredUrl: (o && o.expiredUrl) || '', maxScans: (o && o.maxScans) || 0, utm: (o && o.utm) || {}, ios: (o && o.ios) || '', ga: (o && o.ga) || '', pixel: (o && o.pixel) || '', android: (o && o.android) || '' });
+const usesPro = o => !!(o.pw || o.expires || o.maxScans || o.utm || o.ios || o.android || o.ga || o.pixel);
+const pubCode = (code, req) => ({ opts: optsOut(code.opts), folder: code.folder || '', id: code.id, name: code.name, type: code.type, content: code.content, dynamic: !!code.dynamic, slug: code.slug, short: code.dynamic ? (liveDomain(code.owner) ? 'https://' + liveDomain(code.owner) + '/' + code.slug : base(req) + '/q/' + code.slug) : '', design: code.design || {}, paused: !!code.paused, scans: code.scans || 0, created: code.created, updated: code.updated });
 function cleanDesign(d = {}) { const col = v => /^#[0-9a-f]{6}$/i.test(v || '') ? v : null, pick = (v, list) => list.includes(v) ? v : list[0];
   return { fg: col(d.fg) || '#111111', fg2: col(d.fg2) || '', gradient: pick(d.gradient, ['none', 'linear', 'radial']), angle: Math.round(+d.angle || 0) % 360, bg: d.bg === 'transparent' ? 'transparent' : col(d.bg) || '#ffffff',
     eyeColor: col(d.eyeColor) || '', ballColor: col(d.ballColor) || '', style: pick(d.style, ['square', 'rounded', 'dots', 'fluid', 'classy', 'diamond', 'bars']),
@@ -137,6 +139,10 @@ function device(ua) { ua = String(ua || ''); const os = /iPhone|iPad|iPod/.test(
   const dev = /iPad|Tablet/.test(ua) ? 'Tablet' : /Mobi|iPhone|Android/.test(ua) ? 'Phone' : 'Computer';
   const browser = /Edg\//.test(ua) ? 'Edge' : /SamsungBrowser/.test(ua) ? 'Samsung Internet' : /CriOS|Chrome\//.test(ua) ? 'Chrome' : /FxiOS|Firefox\//.test(ua) ? 'Firefox' : /Safari\//.test(ua) ? 'Safari' : 'Other'; return { os, dev, browser }; }
 const BOT = /bot|crawl|spider|preview|facebookexternalhit|slurp|WhatsApp\/|TelegramBot|Discordbot|curl|wget|python-requests|HeadlessChrome/i;
+// Tracking pixels (Pro): every scan is also sent to the owner's Google Analytics 4 and/or Meta Pixel as a "qr_scan" event.
+function pixels(o, code) { if (!o || !(o.ga || o.pixel)) return ''; const n = JSON.stringify(code.name || '').replace(/</g, '\\u003c');
+  return (o.ga ? `<script async src="https://www.googletagmanager.com/gtag/js?id=${o.ga}"></script><script>window.dataLayer=window.dataLayer||[];function gtag(){dataLayer.push(arguments)}gtag('js',new Date());gtag('config','${o.ga}');gtag('event','qr_scan',{qr_name:${n}});</script>` : '')
+    + (o.pixel ? `<script>!function(f,b,e,v,n,t,s){if(f.fbq)return;n=f.fbq=function(){n.callMethod?n.callMethod.apply(n,arguments):n.queue.push(arguments)};if(!f._fbq)f._fbq=n;n.push=n;n.loaded=!0;n.version='2.0';n.queue=[];t=b.createElement(e);t.async=!0;t.src=v;s=b.getElementsByTagName(e)[0];s.parentNode.insertBefore(t,s)}(window,document,'script','https://connect.facebook.net/en_US/fbevents.js');fbq('init','${o.pixel}');fbq('track','PageView');fbq('trackCustom','QRScan',{qr_name:${n}});</script>` : ''); }
 function recordScan(code, req) {
   const ua = req.headers['user-agent'] || ''; if (BOT.test(ua)) return;
   const d = device(ua), country = String(req.headers['cf-ipcountry'] || req.headers['x-country'] || '').toUpperCase().slice(0, 2), lang = String(req.headers['accept-language'] || '').split(',')[0].slice(0, 10);
@@ -154,6 +160,13 @@ function stats(code, days) {
 // ---------- http helpers ----------
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.json': 'application/json', '.txt': 'text/plain', '.xml': 'application/xml' };
 const send = (res, code, obj) => { res.writeHead(code, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(obj)); };
+// Custom short-link domain (Pro), e.g. qr.theirshop.com/abc12, added on Shipvolta through its API (SHIPVOLTA_API_KEY).
+const SV_KEY = process.env.SHIPVOLTA_API_KEY || '', SV_API = (process.env.SHIPVOLTA_API || 'https://shipvolta.com/api/v1/').replace(/\/?$/, '/');
+async function sv(method, path, body) { const r = await fetch(SV_API + path, { method, headers: { Authorization: 'Bearer ' + SV_KEY, 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(50000) });
+  const j = await r.json().catch(() => ({})); if (!r.ok) throw Object.assign(new Error(j.error || 'The domain service did not answer. Try again.'), { status: r.status }); return j; }
+const domainOwner = req => { const h = String(req.headers['x-shipvolta-domain'] || '').toLowerCase().replace(/:\d+$/, ''); if (!h) return null; return Object.values(db.users).find(u => u.domain && u.domain.name === h && u.domain.status === 'active') || null; };
+const liveDomain = email => { const u = db.users[email]; return u && u.domain && u.domain.status === 'active' && planOf(u) === 'pro' ? u.domain.name : null; };
+const domOut = u => u.domain ? { name: u.domain.name, status: u.domain.status, error: u.domain.error || null, records: u.domain.records || [] } : null;
 const base = req => PUBLIC_URL || ((req.headers['x-forwarded-proto'] || 'http').split(',')[0] + '://' + req.headers.host);
 const rate = new Map(); const limited = (k, max, ms) => { const a = (rate.get(k) || []).filter(t => Date.now() - t < ms); if (a.length >= max) return true; a.push(Date.now()); rate.set(k, a); return false; };
 const meOut = u => { const p = planOf(u); return { email: u.email, name: u.name || '', plan: p, planUntil: p === 'pro' ? u.planUntil : null, cancelled: !!u.cancelled, dynamicLimit: PLANS[p].dynamic, dynamicUsed: Object.values(db.codes).filter(c => c.owner === u.email && c.dynamic).length, email_on: !!RESEND }; };
@@ -174,7 +187,9 @@ http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://x'), p = url.pathname, ip = String(req.headers['x-forwarded-for'] || req.socket.remoteAddress).split(',')[0].trim();
   try {
     // ---------- dynamic code scans ----------
-    let qm = p.match(/^\/q\/([a-z0-9]{4,12})\/?$/);
+    const DO = domainOwner(req); let qm = p.match(/^\/q\/([a-z0-9]{4,12})\/?$/);
+    if (DO) { const dm = p.match(/^\/(?:q\/)?([a-z0-9]{4,12})\/?$/), dc = dm && db.codes[db.slugs[dm[1]]];
+      if (dc && dc.owner === DO.email) qm = dm; else if (!p.startsWith('/files/')) { res.writeHead(dm ? 404 : 302, dm ? { 'Content-Type': 'text/plain' } : { Location: PUBLIC_URL || 'https://qrsmith.shipvolta.com' }); return res.end(dm ? 'This QR code does not exist.' : ''); } }
     if (qm) { const code = db.codes[db.slugs[qm[1]]], html = (st, t, b, col) => { res.writeHead(st, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' }); res.end(page(t, b, col)); };
       if (!code) return html(404, 'Code not found', '<div class="c"><h1>This QR code does not exist</h1><p>It may have been deleted by its owner.</p></div>');
       if (code.paused) return html(200, 'Paused', '<div class="c"><h1>This QR code is paused</h1><p>Its owner has switched it off for now. Please try again later.</p></div>');
@@ -191,11 +206,13 @@ http.createServer(async (req, res) => {
         res.setHeader('Set-Cookie', `qp_${code.slug}=${crypto.createHmac('sha256', o.pw).update(code.slug).digest('base64url').slice(0, 20)}; Path=/q/${code.slug}; HttpOnly; Secure; SameSite=Lax; Max-Age=3600`); }
       if (!sub) recordScan(code, req);
       const t = target(code, req);
+      if (t && pixels(o, code)) { const tj = JSON.stringify(t).replace(/</g, '\\u003c'); res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' });
+        return res.end(`<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>Opening…</title><noscript><meta http-equiv="refresh" content="0;url=${esc(t)}"></noscript>${pixels(o, code)}<script>setTimeout(function(){location.replace(${tj})},700)</script></head><body style="font-family:system-ui;display:grid;place-items:center;height:90vh;color:#64748b">Opening… <a href="${esc(t)}" style="margin-left:6px">continue</a></body></html>`); }
       if (t) { res.writeHead(302, { Location: t, 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' }); return res.end(); }
       const c = code.content || {};
       if (code.type === 'vcard' && url.searchParams.has('vcf')) { const name = [c.first, c.last].filter(Boolean).join(' ') || c.org; res.writeHead(200, { 'Content-Type': 'text/vcard; charset=utf-8', 'Content-Disposition': `attachment; filename="${(name || 'contact').replace(/[^\w .-]/g, '')}.vcf"` }); return res.end(vcard(c)); }
       if (code.type === 'event' && url.searchParams.has('ics')) { res.writeHead(200, { 'Content-Type': 'text/calendar; charset=utf-8', 'Content-Disposition': 'attachment; filename="event.ics"' }); return res.end(ics(code)); }
-      const L = landing(code); if (L) return html(L.st || 200, L.t, L.b, L.c);
+      const L = landing(code); if (L) return html(L.st || 200, L.t, L.b + pixels(o, code), L.c);
       res.writeHead(404); return res.end();
     }
     // ---------- files behind file/menu codes (public on purpose: anyone who scans can see them) ----------
@@ -241,6 +258,17 @@ http.createServer(async (req, res) => {
         const t = id(24); db.sessions[t] = { user: r.user, at: Date.now() }; save(); return send(res, 200, { token: t, me: meOut(db.users[r.user]) });
       }
       if (!me) return send(res, 401, { error: 'Please log in.' });
+      if (M('GET', '/api/me/domain')) return send(res, 200, { available: !!SV_KEY, domain: domOut(me) });
+      if (M('POST', '/api/me/domain')) { if (!SV_KEY) return send(res, 400, { error: 'Custom domains are not switched on on this server yet.' }); if (planOf(me) !== 'pro') return send(res, 402, { error: 'Your own short-link domain is part of Pro.' });
+        const d = clean(b.domain, 253).toLowerCase().replace(/^[a-z]+:\/\//, '').replace(/[/?#].*$/, '').replace(/\.$/, ''); if (!/^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/.test(d)) return send(res, 400, { error: 'Enter a domain like qr.yourshop.com' });
+        if (Object.values(db.users).some(u => u !== me && u.domain && u.domain.name === d)) return send(res, 400, { error: 'That domain is already in use.' });
+        if (me.domain) { try { await sv('DELETE', 'domains/' + encodeURIComponent(me.domain.name)); } catch (_) {} }
+        try { const j = await sv('POST', 'domains', { domain: d }); me.domain = { name: d, status: j.domain.status, records: j.domain.records, error: null }; save(); return send(res, 200, { domain: domOut(me) }); }
+        catch (e) { me.domain = null; save(); return send(res, e.status === 400 ? 400 : 502, { error: e.message }); } }
+      if (M('POST', '/api/me/domain/verify')) { if (!me.domain) return send(res, 400, { error: 'Add a domain first.' });
+        try { const j = await sv('POST', 'domains/' + encodeURIComponent(me.domain.name) + '/verify'); Object.assign(me.domain, { status: j.domain.status, error: j.domain.error || null, records: j.domain.records }); save(); return send(res, 200, { domain: domOut(me) }); }
+        catch (e) { return send(res, 502, { error: e.message }); } }
+      if (M('DELETE', '/api/me/domain')) { if (me.domain) { try { await sv('DELETE', 'domains/' + encodeURIComponent(me.domain.name)); } catch (_) {} } me.domain = null; save(); return send(res, 200, { domain: null }); }
       if (M('GET', '/api/me')) { await refreshPlan(me); return send(res, 200, meOut(me)); }
       if (M('POST', '/api/logout')) { delete db.sessions[tok]; save(); return send(res, 200, { ok: true }); }
 
